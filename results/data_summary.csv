@@ -1,0 +1,5 @@
+﻿image,role,total_blocks,water_pixels,water_training_blocks,nonwater_training_blocks,ignored_training_blocks,extraction_seconds
+Fig1,train,15625,610057,9488,6012,125,0.1010420200000226
+Fig2,train,15625,420679,6496,8950,179,0.09738074100096128
+Fig3,train,15625,425346,6564,8858,203,0.09786800399888307
+Fig4,test,15625,171598,,,,0.09846606099745259

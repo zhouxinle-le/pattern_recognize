@@ -1,0 +1,18 @@
+{
+  "verified_at": "2026-11-29T17:22:53.663938+08:00",
+  "manual_inputs_unchanged": true,
+  "features_per_block": 5,
+  "block_size": 8,
+  "valid_training_blocks": 46368,
+  "metric_rows_recomputed_from_counts": 73,
+  "metric_rows_recomputed_from_saved_masks": 37,
+  "saved_predictions_checked": 16,
+  "probability_matrices_checked": 10,
+  "sequential_counts_and_batch_check_passed": true,
+  "parameter_selection_images": [
+    "Fig1",
+    "Fig2",
+    "Fig3"
+  ],
+  "all_passed": true
+}

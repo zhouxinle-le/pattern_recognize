@@ -1,0 +1,34 @@
+{
+  "started_at": "2026-11-29T17:19:45.412340+08:00",
+  "completed_at": "2026-11-29T17:21:48.229584+08:00",
+  "timezone": "Asia/Shanghai",
+  "command": [
+    "/home/le/apps/anaconda3/envs/pattern-rec/bin/python",
+    "experiments.py",
+    "--output",
+    "results",
+    "--risk-comparison",
+    "--morphology"
+  ],
+  "python": "3.10.12",
+  "versions": {
+    "numpy": "2.2.5",
+    "Pillow": "12.3.0",
+    "scipy": "1.15.3",
+    "scikit-image": "0.25.2",
+    "scikit-learn": "1.7.2"
+  },
+  "input_sha256": {
+    "annotations.json": "aebd5d007f367fbf0ada9ed28958bd102e4467a1eb92cdef01faf92192614140",
+    "picture/Fig1.jpg": "5b4af39b872723d3e37e14f0f217ad441ffdeebbd11a16e0ca8c54f0f3355930",
+    "picture/Fig3.jpg": "73e3f595b79185866be18b814ffb0187d8c63bdd261ef1b83713bc4266783bc2",
+    "picture/Fig2.jpg": "256ff5db6dfb517d51b2972aac419044a429f5e189db6277e2a687f81bf88653",
+    "picture/Fig4.jpg": "15643c9072339c33557a5bbce7edddd0c54dd9e399b8b5921b1902a45feee799",
+    "masks/Fig4_mask.png": "27ef83fa06d70300e7ed81b4251288b6bb6ff4e65583ccb303949314a8234c96",
+    "masks/Fig1_mask.png": "fc1e4d4214f7b7198b08107cb2237b7bf8cc3d93e5662239c6dabffcc331423a",
+    "masks/Fig2_mask.png": "b9e41c3bd2eb1d52236d245d53f134fd87d1534c5edb819555472dfaab82cb51",
+    "masks/Fig3_mask.png": "702038faa44bf7db4b1e5349fbee51476efc446bb8858708925902243a60b074"
+  },
+  "manual_annotations_and_masks_unchanged": true,
+  "scope": "8x8 blocks, five Lab/texture features, statistical class priors, Gaussian/Dirichlet Bayes, minimum-error/minimum-risk, SVM and morphology"
+}

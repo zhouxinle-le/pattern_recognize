@@ -1,0 +1,18 @@
+{
+  "arrival_order": [
+    "Fig1",
+    "Fig2",
+    "Fig3"
+  ],
+  "models": [
+    "first_image_8",
+    "fixed_physical_8",
+    "prefix_rebin_8"
+  ],
+  "retained_result_rows_unchanged": true,
+  "saved_predictions_match_metrics": true,
+  "prefix_rebin_uses_arrived_data_only": true,
+  "training_image_validation_checked": true,
+  "main_experiment_results_and_manual_inputs_unchanged": true,
+  "all_passed": true
+}

@@ -1,0 +1,48 @@
+{
+  "selection_images": [
+    "Fig1",
+    "Fig2",
+    "Fig3"
+  ],
+  "selection_metric": "Mean held-out-image water IoU; ties favor cost ratio closest to 1",
+  "candidate_false_negative_costs": [
+    0.25,
+    0.5,
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "fixed_comparison_costs": {
+    "false_positive": 1,
+    "false_negative": 2
+  },
+  "selected": {
+    "gaussian": {
+      "family": "gaussian",
+      "false_positive_cost": 1.0,
+      "false_negative_cost": 4.0,
+      "decision_threshold": 0.2,
+      "Fig1_iou": 0.9773002774464554,
+      "Fig2_iou": 0.9270630822314381,
+      "Fig3_iou": 0.48961290263693535,
+      "mean_iou": 0.7979920874382763,
+      "mean_precision": 0.9737729161415279,
+      "mean_recall": 0.8097569247737594
+    },
+    "dirichlet_m3": {
+      "family": "dirichlet_m3",
+      "false_positive_cost": 1.0,
+      "false_negative_cost": 2.0,
+      "decision_threshold": 0.3333333333333333,
+      "Fig1_iou": 0.9773176391119309,
+      "Fig2_iou": 0.9072277814087485,
+      "Fig3_iou": 0.7121391966403738,
+      "mean_iou": 0.8655615390536844,
+      "mean_precision": 0.9081277940866821,
+      "mean_recall": 0.9490236725046746
+    }
+  },
+  "scope": "Only final classifiers after all three images; original sequential stages remain at threshold 0.5",
+  "interpretation": "Cost ratios selected for IoU are hyperparameters, not measured application costs"
+}

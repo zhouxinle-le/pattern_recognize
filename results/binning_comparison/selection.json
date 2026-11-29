@@ -1,0 +1,73 @@
+{
+  "selection_images": [
+    "Fig1",
+    "Fig2",
+    "Fig3"
+  ],
+  "selection_metric": "Mean held-out-image water IoU",
+  "selected": {
+    "strategy": "first_image",
+    "feature_bins": 8,
+    "Fig1_iou": 0.9781629386989585,
+    "Fig2_iou": 0.8304020219198791,
+    "Fig3_iou": 0.7118323733620096,
+    "mean_iou": 0.8401324446602825
+  },
+  "arrival_order": [
+    "Fig1",
+    "Fig2",
+    "Fig3"
+  ],
+  "threshold": 0.5,
+  "image_block_size": 8,
+  "feature_bin_counts_are_not_image_grid_sizes": true,
+  "prefix_rebin": "Use arrived samples only; retain features and rebuild every previous histogram when edges change",
+  "fixed_edges": [
+    [
+      12.5,
+      25.0,
+      37.5,
+      50.0,
+      62.5,
+      75.0,
+      87.5
+    ],
+    [
+      -12,
+      -6,
+      -3,
+      0,
+      3,
+      6,
+      12
+    ],
+    [
+      -12,
+      -6,
+      -3,
+      0,
+      3,
+      6,
+      12
+    ],
+    [
+      0.25,
+      0.5,
+      1.0,
+      2.0,
+      4.0,
+      8.0,
+      16.0
+    ],
+    [
+      0.25,
+      0.5,
+      1.0,
+      2.0,
+      4.0,
+      8.0,
+      16.0
+    ]
+  ],
+  "limitations": "Fig4 has been examined in earlier exploratory experiments; three validation images do not guarantee generalization"
+}
