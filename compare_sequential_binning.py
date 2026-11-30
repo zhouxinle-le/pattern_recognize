@@ -11,13 +11,12 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import binary_closing, binary_opening
 from threadpoolctl import threadpool_limits
 
 from annotate import ROOT
 from bayes import DirichletNaiveBayes, minimum_risk_threshold, quantile_edges
 from experiments import (
-    Q2_RESULTS, load_frames, metrics, save_images, tint, write_comparison,
+    Q2_RESULTS, apply_block_morphology, load_frames, metrics, save_images, tint, write_comparison,
     write_comparison_grid, write_csv, write_json,
 )
 from features import write_png
@@ -172,11 +171,7 @@ def risk_validation(train, configs, output):
 def aligned_runs(output, name, test, probability, n_train, selected):
     """Reuse one posterior for all decisions; filter only the raw prediction."""
     raw = test.grid.expand(probability >= .5)
-    padded = np.pad(raw[::test.grid.size, ::test.grid.size], 2, mode="edge")
-    kernel = np.ones((3, 3), dtype=bool)
-    filtered = test.grid.expand(
-        binary_closing(binary_opening(padded, structure=kernel), structure=kernel)[2:-2, 2:-2]
-    )
+    filtered = apply_block_morphology(test.grid, raw)
     rows = []
     for decision, cost in (("min_error", 1.), ("risk_fn2", 2.),
                            ("risk_cv", selected["false_negative_cost"]), ("morphology", 1.)):

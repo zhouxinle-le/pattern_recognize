@@ -44,9 +44,12 @@ python experiments.py --risk-comparison --morphology --output results_reproduced
 
 # 单独复现第 2 问的分箱对照
 python compare_sequential_binning.py --output results_reproduced/02_sequential_dirichlet_bayes/binning_comparison
+
+# 单独复现第 2 问的首图分箱纹理特征补充对照
+python compare_dirichlet_texture.py
 ```
 
-完整流程已包含分箱对照。主脚本默认从 `picture/` 和 `masks/` 读取数据，可用 `--images` 和 `--masks` 指定其他输入目录。独立分箱脚本默认读取仓库中的这两个目录。主脚本写入三个分题目录，独立分箱脚本的 `--output` 指向分箱对照子目录本身。
+完整流程已包含分箱对照。主脚本默认从 `picture/` 和 `masks/` 读取数据，可用 `--images` 和 `--masks` 指定其他输入目录。独立分箱脚本默认读取仓库中的这两个目录。主脚本写入三个分题目录，独立分箱脚本的 `--output` 指向分箱对照子目录本身。纹理补充对照由独立脚本生成，默认写入第二问的 `texture_comparison/`，也可用 `--output` 指定目录。
 
 | 代码 | 用途 |
 |---|---|
@@ -55,6 +58,7 @@ python compare_sequential_binning.py --output results_reproduced/02_sequential_d
 | [bayes.py](bayes.py) | 高斯贝叶斯、Dirichlet 朴素贝叶斯和风险阈值 |
 | [experiments.py](experiments.py) | 训练与评估三问模型，导出表格、掩膜及拼图 |
 | [compare_sequential_binning.py](compare_sequential_binning.py) | 比较序贯分箱策略、阶段表现及风险设置 |
+| [compare_dirichlet_texture.py](compare_dirichlet_texture.py) | 比较首图分箱 Dirichlet 贝叶斯的原始 5 维与纹理 9 维特征 |
 
 各模型目录的 `mask.png` 是白水体、黑非水体的二值预测，`overlay.png` 是青色水体叠加图，`errors.png` 用红色标误报、蓝色标漏检。贝叶斯模型还保存 `water_probability.png` 热图和 `water_probability.npy` 概率矩阵。
 
@@ -135,6 +139,23 @@ python compare_sequential_binning.py --output results_reproduced/02_sequential_d
 
 首图分箱和累计重分箱各试验了 4、6、8、12、16 箱，两者均在 8 箱取得各自最高的平均留一 IoU，分别为 **84.01%** 和 **83.43%**。固定物理 8 箱的平均留一 IoU 为 **83.58%**。三种模型留一验证选出的漏检代价依次为 **2、4、3**。完整记录见 [阶段结果](results/02_sequential_dirichlet_bayes/binning_comparison/stages.csv)、[最终对照](results/02_sequential_dirichlet_bayes/binning_comparison/aligned_comparison.csv)、[分箱数验证](results/02_sequential_dirichlet_bayes/binning_comparison/validation_summary.csv)和[批量一致性核验](results/02_sequential_dirichlet_bayes/sequential_stages/batch_check.json)。
 
+### 补充实验 · 首图分箱的 5 维与 9 维纹理特征
+
+9 维方案在原始特征上增加四项块内统计量，即 `a*` 和 `b*` 的标准差、亮度的 P90−P10、水平与垂直方向平均绝对亮度差之差的绝对值。两组都沿用首图分位数 8 箱、0.5 判定阈值和 3 × 3 块网格先开后闭。留一验证的每一折都用该折的首张训练图确定分箱边界。
+
+| 特征 | 输出 | 平均留一 IoU | Fig4 IoU | Fig4 召回率 |
+|---|---|---:|---:|---:|
+| 原始 5 维 | 原始预测 | 84.01% | 57.86% | 63.44% |
+| 纹理 9 维 | 原始预测 | 84.78% | 68.14% | 80.81% |
+| 原始 5 维 | 形态学后处理 | 86.46% | 43.11% | 43.47% |
+| 纹理 9 维 | 形态学后处理 | 87.39% | 74.63% | 78.36% |
+
+![首图分箱的 5 维与 9 维纹理特征对比](results/02_sequential_dirichlet_bayes/texture_comparison/comparison.png)
+
+*图 5 · (a) Fig4 人工真值，(b) 原始 5 维预测，(c) 纹理 9 维预测，(d) 原始 5 维加形态学，(e) 纹理 9 维加形态学。*
+
+同样做形态学后处理时，纹理扩展使首图分箱的 Fig4 IoU 提高 **31.52 个百分点**。本组最高 IoU 为 **74.63%**，第 2 问所有方案中最高的是原始 5 维固定物理分箱加形态学，IoU 为 **78.47%**。完整结果见 [Fig4 指标](results/02_sequential_dirichlet_bayes/texture_comparison/fig4_metrics.csv)、[留一验证汇总](results/02_sequential_dirichlet_bayes/texture_comparison/validation_summary.csv)和[逐折明细](results/02_sequential_dirichlet_bayes/texture_comparison/validation_folds.csv)。
+
 ## 第 3 问 · 线性与 RBF SVM
 
 SVM 使用相同的 5 维块特征，标准化器在各留一折的训练图上独立拟合。线性 SVM 选中 `C=0.1`，平均留一 IoU 为 **84.39%**。RBF SVM 选中 `C=0.1、gamma=0.1`，平均留一 IoU 为 **93.25%**。选定参数后，用 Fig1–Fig3 全部有效训练块拟合最终模型。
@@ -148,7 +169,7 @@ SVM 使用相同的 5 维块特征，标准化器在各留一折的训练图上�
 
 ![第三问 SVM 与两种贝叶斯模型的原始预测对比](results/03_svm_linear_rbf/cross_question_comparison/model_comparison.png)
 
-*图 5 · (a) 人工真值，(b) 高斯贝叶斯，(c) 序贯 Dirichlet 贝叶斯（固定物理 8 箱），(d) 线性 SVM，(e) RBF SVM。四种模型的原始 IoU 分别为 56.70%、74.98%、70.21%、69.28%。*
+*图 6 · (a) 人工真值，(b) 高斯贝叶斯，(c) 序贯 Dirichlet 贝叶斯（固定物理 8 箱），(d) 线性 SVM，(e) RBF SVM。四种模型的原始 IoU 分别为 56.70%、74.98%、70.21%、69.28%。*
 
 线性 SVM 加形态学后的 **78.68% IoU** 是本次 Fig4 已测方案中的最高值，比固定物理分箱加形态学的 **78.47%** 高约 **0.21 个百分点**。前者漏检更少（26,566 对 33,227 个像素），后者误报更少（4,733 对 12,728 个像素）。可直接查看[线性 SVM 后处理叠加图](results/03_svm_linear_rbf/linear/morphology/overlay.png)和[RBF SVM 后处理叠加图](results/03_svm_linear_rbf/rbf/morphology/overlay.png)。指标与参数见 [SVM 验证表](results/03_svm_linear_rbf/svm_validation.csv)、[SVM 后处理表](results/03_svm_linear_rbf/morphology_comparison.csv)和[跨模型对照表](results/03_svm_linear_rbf/cross_question_comparison/model_comparison.csv)。
 
@@ -156,6 +177,6 @@ SVM 使用相同的 5 维块特征，标准化器在各留一折的训练图上�
 
 ![高斯贝叶斯与固定物理分箱贝叶斯的风险决策对比](results/03_svm_linear_rbf/cross_question_comparison/risk_comparison.png)
 
-*图 6 · (a) 人工真值，(b)–(d) 高斯贝叶斯，(e)–(g) 固定物理 8 箱 Dirichlet 贝叶斯。两组均依次展示最小错误率、固定两倍漏检代价、留一验证选代价。*
+*图 7 · (a) 人工真值，(b)–(d) 高斯贝叶斯，(e)–(g) 固定物理 8 箱 Dirichlet 贝叶斯。两组均依次展示最小错误率、固定两倍漏检代价、留一验证选代价。*
 
 跨题拼图按三种 8 箱策略在 Fig4 上的原始 IoU 选择固定物理分箱作展示代表。风险图中该模型的三种决策 IoU 依次为 **74.98%、74.14%、69.98%**，对应召回率为 **83.79%、85.58%、86.08%**。降阈值使它检出更多水体，同时增加误报。所有排名均描述当前 Fig4 的结果，Fig4 曾用于早期探索，模型间的小幅差异仍需更多独立图像验证。完整数据见[跨题风险对照表](results/03_svm_linear_rbf/cross_question_comparison/risk_comparison.csv)。

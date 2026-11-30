@@ -87,6 +87,16 @@ def metrics(prediction, truth):
     }
 
 
+def apply_block_morphology(grid, prediction):
+    """Open and then close a binary prediction with a 3×3 block kernel."""
+    blocks = prediction[::grid.size, ::grid.size]
+    # Edge padding keeps the operation from erasing water at frame edges.
+    padded = np.pad(blocks, 2, mode="edge")
+    kernel = np.ones((3, 3), dtype=bool)
+    closed = binary_closing(binary_opening(padded, structure=kernel), structure=kernel)
+    return grid.expand(closed[2:-2, 2:-2])
+
+
 def tint(image, selected, color):
     image[selected] = (0.58 * image[selected] + 0.42 * np.asarray(color)).astype(np.uint8)
 
@@ -539,13 +549,8 @@ def run(args):
             "svm_linear": svm_output / "linear" / "morphology",
             "svm_rbf": svm_output / "rbf" / "morphology",
         }
-        kernel = np.ones((3, 3), dtype=bool)
         for name, prediction in predictions.items():
-            blocks = prediction[::test.grid.size, ::test.grid.size]
-            # Pad with edge values before morphology to avoid erasing water at frame edges.
-            padded = np.pad(blocks, 2, mode="edge")
-            closed = binary_closing(binary_opening(padded, structure=kernel), structure=kernel)
-            filtered = test.grid.expand(closed[2:-2, 2:-2])
+            filtered = apply_block_morphology(test.grid, prediction)
             save_images(processed_outputs[name], test, filtered, None)
             rows.extend({"model": name, "morphology": method, **metrics(mask, test.truth)}
                         for method, mask in (("raw", prediction), ("open_then_close_3x3_blocks", filtered)))
