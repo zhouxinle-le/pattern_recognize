@@ -144,13 +144,18 @@ def save_previews(image_dir, polygon_path, output):
         draw_overview.text((x, y + 5), f"{name}  |  Annotated water: {mask.mean():.2%}", fill="black", font=font)
         overview.paste(detailed.resize((side, side), Image.Resampling.LANCZOS), (x, y + heading))
     legend_y = overview.height - footer + 10
-    for x, color, text in (
-        (gap, water_color, "Water mask"),
-        (300, boundary_color, "Water polygon / vertices"),
-        (800, exclusion_color, "Non-water polygon"),
-    ):
+    text_offset = 28
+    legend = (
+        (water_color, "Water mask"),
+        (boundary_color, "Water polygon / vertices"),
+        (exclusion_color, "Non-water polygon"),
+    )
+    widths = [text_offset + draw_overview.textbbox((0, 0), label, font=font)[2]
+              for _, label in legend]
+    positions = (gap, (overview.width - widths[1]) // 2, overview.width - gap - widths[2])
+    for x, (color, label) in zip(positions, legend):
         draw_overview.rectangle((x, legend_y + 2, x + 20, legend_y + 20), fill=color)
-        draw_overview.text((x + 28, legend_y), text, fill="black", font=font)
+        draw_overview.text((x + text_offset, legend_y), label, fill="black", font=font)
     overview.save(output / "overview.png")
     print(f"Annotation previews: {output.resolve()}")
 
