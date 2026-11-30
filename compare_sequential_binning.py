@@ -1,7 +1,7 @@
 """Compare sequential representations while keeping arrival order Fig1->2->3.
 
 Run: python compare_sequential_binning.py
-The main experiment remains unchanged. Candidate selection uses Fig1--Fig3
+Candidate selection uses Fig1--Fig3
 leave-one-image-out validation; Fig4 is only evaluated after selection freezes.
 For each final binning model, also compare minimum-error decisions, two
 minimum-risk settings, and the raw prediction with the common morphology.
@@ -11,16 +11,19 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
 from scipy.ndimage import binary_closing, binary_opening
 from threadpoolctl import threadpool_limits
 
 from annotate import ROOT
 from bayes import DirichletNaiveBayes, minimum_risk_threshold, quantile_edges
 from experiments import (
-    Q2_RESULTS, load_frames, metrics, save_images, tint, write_comparison, write_csv, write_json,
+    Q2_RESULTS, load_frames, metrics, save_images, tint, write_comparison,
+    write_comparison_grid, write_csv, write_json,
 )
 from features import write_png
+
+
+REFERENCE_CONFIGS = (("first_image", 8), ("fixed_physical", 8), ("prefix_rebin", 8))
 
 
 def fixed_edges():
@@ -197,73 +200,79 @@ def aligned_runs(output, name, test, probability, n_train, selected):
 
 def write_aligned_comparison(output, rows):
     """One row per binning method, with the same four decisions in each row."""
-    side, header = 280, 44
-    names = list(dict.fromkeys(r["binning_model"] for r in rows))
-    panel = Image.new("RGB", (side * 5, (side + header) * len(names)), "white")
-    draw = ImageDraw.Draw(panel)
-    for index, name in enumerate(names):
-        top = index * (side + header)
-        items = [("fig4_ground_truth_overlay.png", name, "Fig4 manual mask")]
-        items += [(Path(name) / r["decision"] / "overlay.png", r["decision"],
-                   f"IoU {r['iou']:.3f} | threshold {r['decision_threshold']:.3f}")
-                  for r in rows if r["binning_model"] == name]
-        for column, (path, title, detail) in enumerate(items):
-            left = column * side
-            draw.text((left + 6, top + 4), title, fill="black")
-            draw.text((left + 6, top + 21), detail, fill="black")
-            with Image.open(output / path) as source:
-                panel.paste(source.resize((side, side), Image.Resampling.LANCZOS), (left, top + header))
-    panel.save(output / "aligned_comparison.png")
+    names = list(dict.fromkeys(row["binning_model"] for row in rows))
+    panels = []
+    for name in names:
+        items = [(output / "fig4_ground_truth_overlay.png", name, "Fig4 manual mask")]
+        items.extend(
+            (output / name / row["decision"] / "overlay.png", row["decision"],
+             f"IoU {row['iou']:.3f} | threshold {row['decision_threshold']:.3f}")
+            for row in rows if row["binning_model"] == name
+        )
+        panels.append(items)
+    write_comparison_grid(output / "aligned_comparison.png", panels, side=280)
+
+
+def select_horizontal_representative(aligned):
+    """Select the strongest raw Fig4 result for descriptive cross-model plots."""
+    candidates = {f"{strategy}_{bins}" for strategy, bins in REFERENCE_CONFIGS}
+    baseline = max((row for row in aligned
+                    if row["decision"] == "min_error" and row["binning_model"] in candidates),
+                   key=lambda row: row["iou"])
+    return {row["decision"]: row for row in aligned
+            if row["binning_model"] == baseline["binning_model"] and row["decision"] != "morphology"}
+
+
+def run_binning_comparison(train, test, output):
+    output.mkdir(parents=True, exist_ok=True)
+    selected = validation(train, output)
+    selected_config = (selected["strategy"], selected["feature_bins"])
+    # Compare the three representations, plus a different bin count only
+    # if training-image validation selects it.
+    configs = list(dict.fromkeys((*REFERENCE_CONFIGS, selected_config)))
+    selected_risks = risk_validation(train, configs, output)
+    stages, final, aligned = [], [], []
+    for strategy, bins in configs:
+        model = SequentialModel(strategy, bins)
+        name = f"{strategy}_{bins}"
+        n_train = 0
+        for stage, frame in enumerate(train, 1):
+            x, y = frame.samples()
+            n_train += len(y)
+            model.update(x, y)
+            probability = model.predict_water(test.features)
+            assert np.isfinite(probability).all()
+            row = {"model": name, "stage": stage, "new_image": frame.name,
+                   "train_blocks": n_train, **metrics(test.grid.expand(probability >= .5), test.truth)}
+            stages.append(row)
+            print(f"{name} stage {stage}: IoU={row['iou']:.4f}", flush=True)
+        save_images(output / name / "min_error", test,
+                    test.grid.expand(probability >= .5), probability)
+        final.append(row)
+        aligned.extend(aligned_runs(output, name, test, probability, n_train, selected_risks[name]))
+        if (strategy, bins) == ("first_image", 8):
+            baseline = output.parent / "sequential_stages" / "dirichlet_m3" / "water_probability.npy"
+            if baseline.is_file():
+                assert np.array_equal(probability.reshape(test.grid.shape), np.load(baseline))
+    write_csv(output / "stages.csv", stages)
+    write_csv(output / "final_comparison.csv", final)
+    write_csv(output / "aligned_comparison.csv", aligned)
+    overlay = test.image.copy()
+    tint(overlay, test.truth, (0, 200, 255))
+    write_png(output / "fig4_ground_truth_overlay.png", overlay)
+    overlays = {row["model"]: output / row["model"] / "min_error" for row in final}
+    write_comparison(output, "comparison.png", final, overlays)
+    write_aligned_comparison(output, aligned)
+    return aligned
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "results" / Q2_RESULTS / "binning_comparison")
     args = parser.parse_args()
-    args.output.mkdir(parents=True, exist_ok=True)
     with threadpool_limits(limits=1):
         frames = load_frames(ROOT / "picture", ROOT / "masks")
-        train, test = frames[:3], frames[3]
-        selected = validation(train, args.output)
-        selected_config = (selected["strategy"], selected["feature_bins"])
-        # Compare the three representations, plus a different bin count only
-        # if training-image validation selects it.
-        configs = list(dict.fromkeys([
-            ("first_image", 8), ("fixed_physical", 8), ("prefix_rebin", 8), selected_config,
-        ]))
-        selected_risks = risk_validation(train, configs, args.output)
-        stages, final, aligned = [], [], []
-        for strategy, bins in configs:
-            model = SequentialModel(strategy, bins)
-            name = f"{strategy}_{bins}"
-            n_train = 0
-            for stage, frame in enumerate(train, 1):
-                x, y = frame.samples()
-                n_train += len(y)
-                model.update(x, y)
-                probability = model.predict_water(test.features)
-                assert np.isfinite(probability).all()
-                row = {"model": name, "stage": stage, "new_image": frame.name,
-                       "train_blocks": n_train, **metrics(test.grid.expand(probability >= .5), test.truth)}
-                stages.append(row)
-                print(f"{name} stage {stage}: IoU={row['iou']:.4f}", flush=True)
-            save_images(args.output / name / "min_error", test,
-                        test.grid.expand(probability >= .5), probability)
-            final.append(row)
-            aligned.extend(aligned_runs(args.output, name, test, probability, n_train, selected_risks[name]))
-            if (strategy, bins) == ("first_image", 8):
-                baseline = args.output.parent / "sequential_stages" / "dirichlet_m3" / "water_probability.npy"
-                if baseline.is_file():
-                    assert np.array_equal(probability.reshape(test.grid.shape), np.load(baseline))
-        write_csv(args.output / "stages.csv", stages)
-        write_csv(args.output / "final_comparison.csv", final)
-        write_csv(args.output / "aligned_comparison.csv", aligned)
-        overlay = test.image.copy()
-        tint(overlay, test.truth, (0, 200, 255))
-        write_png(args.output / "fig4_ground_truth_overlay.png", overlay)
-        overlays = {row["model"]: args.output / row["model"] / "min_error" for row in final}
-        write_comparison(args.output, "comparison.png", final, overlays)
-        write_aligned_comparison(args.output, aligned)
+        run_binning_comparison(frames[:3], frames[3], args.output)
     print(f"Results: {args.output.resolve()}")
 
 

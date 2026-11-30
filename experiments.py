@@ -4,10 +4,11 @@ from dataclasses import dataclass
 from itertools import product
 import json
 from pathlib import Path
+from string import ascii_lowercase
 from time import perf_counter
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from scipy.ndimage import binary_closing, binary_opening
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import LinearSVC, SVC
@@ -211,7 +212,6 @@ def tune_bayes_risks(train_frames, output):
 def risk_runs(output, folders, train_frames, test):
     selected = tune_bayes_risks(train_frames, output)
     rows = []
-    overlays = {}
     test_features = test.features
     for family, config in selected.items():
         predict, fit_seconds, n_train = fit_bayes_predictor(family, train_frames)
@@ -226,7 +226,6 @@ def risk_runs(output, folders, train_frames, test):
             threshold = minimum_risk_threshold(1, cost)
             name = f"{family}_{decision}"
             folder = folders[family] / decision
-            overlays[name] = folder
             row, _ = evaluate(
                 folder, name, test, lambda: probabilities,
                 fit_seconds, n_train, True, threshold=threshold,
@@ -242,10 +241,9 @@ def risk_runs(output, folders, train_frames, test):
                 # One common cost function permits comparison across all rows.
                 "mean_loss_fp1_fn2": (row["fp"] + 2 * row["fn"]) / test.truth.size,
             })
-    write_csv(output / "risk_comparison.csv", rows)
-    write_comparison(output, "risk_comparison.png", rows, overlays)
     for family, folder in folders.items():
         write_csv(folder / "risk_comparison.csv", [row for row in rows if row["family"] == family])
+    return rows
 
 
 def gaussian_run(folder, name, train_frames, test):
@@ -367,23 +365,107 @@ def write_json(path, payload):
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def write_comparison_grid(path, rows, side):
+    """Render a grid with lettered, bold titles in row-major order."""
+    header = 52
+    columns = max(len(row) for row in rows)
+    panel = Image.new("RGB", (side * columns, (side + header) * len(rows)), "white")
+    draw = ImageDraw.Draw(panel)
+    try:
+        title_font = ImageFont.truetype("DejaVuSans-Bold.ttf", size=18)
+        title_stroke = 0
+    except OSError:
+        title_font = ImageFont.load_default(size=18)
+        title_stroke = 1
+    detail_font = ImageFont.load_default(size=14)
+
+    labels = iter(ascii_lowercase)
+    for row_index, row in enumerate(rows):
+        top = row_index * (side + header)
+        for column, (source_path, title, detail) in enumerate(row):
+            left = column * side
+            draw.text((left + 8, top + 7), f"({next(labels)}) {title}", fill="black",
+                      font=title_font, stroke_width=title_stroke, stroke_fill="black")
+            if detail:
+                draw.text((left + 8, top + 31), detail, fill="black", font=detail_font)
+            with Image.open(source_path) as source:
+                tile = source.resize((side, side), Image.Resampling.LANCZOS)
+            panel.paste(tile, (left, top + header))
+    panel.save(path)
+
+
 def write_comparison(output, filename, rows, overlays=None, truth_overlay=None):
-    side = 320
     if overlays is None:
         overlays = {row["model"]: output / row["model"] for row in rows}
     if truth_overlay is None:
         truth_overlay = output / "fig4_ground_truth_overlay.png"
-    items = [(truth_overlay, "Fig4 manual mask")]
-    items.extend((overlays[row["model"]] / "overlay.png", f"{row['model']}  |  IoU {row['iou']:.3f}") for row in rows)
-    panel = Image.new("RGB", (side * len(items), side + 26), "white")
-    draw = ImageDraw.Draw(panel)
-    for index, (path, label) in enumerate(items):
-        offset = side * index
-        with Image.open(path) as source:
-            tile = source.resize((side, side), Image.Resampling.LANCZOS)
-        panel.paste(tile, (offset, 26))
-        draw.text((offset + 7, 6), label, fill="black")
-    panel.save(output / filename)
+    items = [(truth_overlay, "Fig4 manual mask", "")]
+    for row in rows:
+        title = f"Dirichlet {row['binning_model']}" if row.get("binning_model") else row["model"]
+        detail = f"IoU {row['iou']:.3f}"
+        if "decision" in row:
+            detail += f"  |  {row['decision']}  |  FN cost {float(row['false_negative_cost']):g}"
+        items.append((overlays[row["model"]] / "overlay.png", title, detail))
+    write_comparison_grid(output / filename, [items], side=320)
+
+
+def write_gaussian_comparison(output, truth_overlay, risk_rows, morphology_iou):
+    decisions = {row["decision"]: row for row in risk_rows}
+    panels = [(truth_overlay, "Fig4 manual mask", "")]
+    for decision, title in (
+        ("min_error", "Minimum error"),
+        ("risk_fn2", "Minimum risk (fixed cost)"),
+        ("risk_cv", "Minimum risk (CV cost)"),
+    ):
+        row = decisions[decision]
+        overlay = output / "minimum_risk" / decision / "overlay.png"
+        detail = f"IoU {row['iou']:.3f}  |  FN cost {row['false_negative_cost']:g}"
+        panels.append((overlay, title, detail))
+    panels.append((output / "morphology" / "overlay.png", "Morphology",
+                   f"IoU {morphology_iou:.3f}  |  3x3 opening then closing"))
+    write_comparison_grid(output / "gaussian_comparison.png", [panels], side=320)
+
+
+def horizontal_binning_metrics(row):
+    return {
+        "model": row["model"],
+        "binning_model": row["binning_model"],
+        "block_size": row["image_block_size"],
+        **{key: row[key] for key in ("train_blocks", "iou", "f1", "precision", "recall",
+                                    "accuracy", "tp", "fp", "fn", "tn")},
+    }
+
+
+def write_horizontal_model_comparison(output, gaussian, svm, representative, binning_output):
+    raw = representative["min_error"]
+    rows = [gaussian, horizontal_binning_metrics(raw), *svm]
+    svm_output = output.parent
+    gaussian_output = svm_output.parent / Q1_RESULTS
+    overlays = {
+        gaussian["model"]: gaussian_output / "raw",
+        raw["model"]: binning_output / raw["binning_model"] / raw["decision"],
+        "svm_linear": svm_output / "linear" / "raw",
+        "svm_rbf": svm_output / "rbf" / "raw",
+    }
+    write_csv(output / "model_comparison.csv", rows)
+    write_comparison(output, "model_comparison.png", rows, overlays)
+
+
+def write_horizontal_risk_comparison(output, gaussian_rows, representative, binning_output):
+    rows = list(gaussian_rows)
+    gaussian_risk = output.parent.parent / Q1_RESULTS / "minimum_risk"
+    overlays = {row["model"]: gaussian_risk / row["decision"] for row in gaussian_rows}
+    for decision in ("min_error", "risk_fn2", "risk_cv"):
+        row = representative[decision]
+        rows.append({
+            **horizontal_binning_metrics(row),
+            "family": "dirichlet",
+            **{key: row[key] for key in ("decision", "decision_threshold", "false_positive_cost",
+                                        "false_negative_cost", "validation_iou", "mean_loss_fp1_fn2")},
+        })
+        overlays[row["model"]] = binning_output / row["binning_model"] / decision
+    write_csv(output / "risk_comparison.csv", rows)
+    write_comparison(output, "risk_comparison.png", rows, overlays)
 
 
 def write_regions(output, test, predictions):
@@ -397,6 +479,8 @@ def write_regions(output, test, predictions):
 
 
 def run(args):
+    from compare_sequential_binning import run_binning_comparison, select_horizontal_representative
+
     gaussian_output = args.output / Q1_RESULTS
     sequential_output = args.output / Q2_RESULTS
     svm_output = args.output / Q3_RESULTS
@@ -426,29 +510,26 @@ def run(args):
     gaussian, predictions["gaussian_lab_texture"] = gaussian_run(
         gaussian_output / "raw", "gaussian_lab_texture", train_frames, test
     )
-    sequential, final, predictions["dirichlet_m3"] = sequential_runs(stages, train_frames, test)
+    sequential, _, predictions["dirichlet_m3"] = sequential_runs(stages, train_frames, test)
     write_csv(stages / "sequential_results.csv", sequential)
     write_comparison(stages, "sequential_comparison.png", sequential,
                      truth_overlay=output / "fig4_ground_truth_overlay.png")
     svm, svm_predictions = svm_runs(svm_output, train_frames, test)
     predictions.update(svm_predictions)
-    model_rows = [gaussian, final, *svm]
-    overlays = {
-        "gaussian_lab_texture": gaussian_output / "raw",
-        "dirichlet_m3": stages / "dirichlet_m3",
-        "svm_linear": svm_output / "linear" / "raw",
-        "svm_rbf": svm_output / "rbf" / "raw",
-    }
-    write_csv(output / "model_comparison.csv", model_rows)
-    write_comparison(output, "model_comparison.png", model_rows, overlays)
+    binning_output = sequential_output / "binning_comparison"
+    aligned = run_binning_comparison(train_frames, test, binning_output)
+    representative = select_horizontal_representative(aligned)
+    write_horizontal_model_comparison(output, gaussian, svm, representative, binning_output)
     if test.truth.shape == (1000, 1000):
         write_regions(output, test, predictions)
 
     if args.risk_comparison:
-        risk_runs(output, {
+        risks = risk_runs(output, {
             "gaussian": gaussian_output / "minimum_risk",
             "dirichlet_m3": sequential_output / "minimum_risk",
         }, train_frames, test)
+        gaussian_risks = [row for row in risks if row["family"] == "gaussian"]
+        write_horizontal_risk_comparison(output, gaussian_risks, representative, binning_output)
 
     if args.morphology:
         rows = []
@@ -475,6 +556,13 @@ def run(args):
             (svm_output, ("svm_linear", "svm_rbf")),
         ):
             write_csv(folder / "morphology_comparison.csv", [row for row in rows if row["model"] in names])
+        if args.risk_comparison:
+            gaussian_morphology_iou = next(
+                row["iou"] for row in rows
+                if row["model"] == gaussian["model"] and row["morphology"] == "open_then_close_3x3_blocks"
+            )
+            write_gaussian_comparison(gaussian_output, output / "fig4_ground_truth_overlay.png",
+                                      gaussian_risks, gaussian_morphology_iou)
 
 
 def main():
