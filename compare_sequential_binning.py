@@ -3,16 +3,20 @@
 Run: python compare_sequential_binning.py
 The main experiment remains unchanged. Candidate selection uses Fig1--Fig3
 leave-one-image-out validation; Fig4 is only evaluated after selection freezes.
+For each final binning model, also compare minimum-error decisions, two
+minimum-risk settings, and the raw prediction with the common morphology.
 """
 
 import argparse
 from pathlib import Path
 
 import numpy as np
+from PIL import Image, ImageDraw
+from scipy.ndimage import binary_closing, binary_opening
 from threadpoolctl import threadpool_limits
 
 from annotate import ROOT
-from bayes import DirichletNaiveBayes, quantile_edges
+from bayes import DirichletNaiveBayes, minimum_risk_threshold, quantile_edges
 from experiments import load_frames, metrics, save_images, tint, write_comparison, write_csv, write_json
 from features import write_png
 
@@ -100,6 +104,115 @@ def validation(train, output):
     return selected
 
 
+def risk_validation(train, configs, output):
+    """Tune each final model using training-image folds, never Fig4.
+
+    Match experiments.py: C_FP=1, identical C_FN candidates and IoU objective.
+    Each fold rebuilds the representation using only its training images, in
+    their original arrival order. Cost ratios are tuning parameters here.
+    """
+    costs = (.25, .5, 1., 2., 3., 4.)
+    folds, summary = [], []
+    for strategy, bins in configs:
+        name = f"{strategy}_{bins}"
+        current = []
+        for held in train:
+            model = fit_sequence((strategy, bins), [f for f in train if f is not held])
+            probability = model.predict_water(held.features)
+            if not np.isfinite(probability).all():
+                raise ValueError(f"Non-finite risk validation probabilities: {name}/{held.name}")
+            for cost in costs:
+                threshold = minimum_risk_threshold(1, cost)
+                row = {
+                    "model": name, "held_out": held.name,
+                    "false_positive_cost": 1., "false_negative_cost": cost,
+                    "decision_threshold": threshold,
+                    **metrics(held.grid.expand(probability >= threshold), held.truth),
+                }
+                folds.append(row)
+                current.append(row)
+        for cost in costs:
+            subset = [r for r in current if r["false_negative_cost"] == cost]
+            summary.append({
+                "model": name, "false_positive_cost": 1., "false_negative_cost": cost,
+                "decision_threshold": minimum_risk_threshold(1, cost),
+                **{f"{r['held_out']}_iou": r["iou"] for r in subset},
+                "mean_iou": float(np.mean([r["iou"] for r in subset])),
+                "mean_precision": float(np.mean([r["precision"] for r in subset])),
+                "mean_recall": float(np.mean([r["recall"] for r in subset])),
+            })
+    write_csv(output / "risk_validation_folds.csv", folds)
+    write_csv(output / "risk_validation.csv", summary)
+    selected = {
+        f"{strategy}_{bins}": max(
+            (r for r in summary if r["model"] == f"{strategy}_{bins}"),
+            key=lambda r: (r["mean_iou"], -abs(np.log(r["false_negative_cost"]))),
+        )
+        for strategy, bins in configs
+    }
+    # Freeze choices before evaluating any model on Fig4.
+    write_json(output / "risk_selection.json", {
+        "selection_images": [f.name for f in train],
+        "selection_metric": "Mean held-out-image water IoU; ties favor cost ratio closest to 1",
+        "candidate_false_negative_costs": list(costs),
+        "fixed_comparison_costs": {"false_positive": 1, "false_negative": 2},
+        "selected": selected,
+        "scope": "Only final classifiers after all three images; original sequential stages remain at threshold 0.5",
+        "interpretation": "Cost ratios selected for IoU are hyperparameters, not measured application costs",
+        "postprocessing": "Raw threshold-0.5 blocks only; 3x3 opening then closing, edge padding of 2 blocks",
+    })
+    return selected
+
+
+def aligned_runs(output, name, test, probability, n_train, selected):
+    """Reuse one posterior for all decisions; filter only the raw prediction."""
+    raw = test.grid.expand(probability >= .5)
+    padded = np.pad(raw[::test.grid.size, ::test.grid.size], 2, mode="edge")
+    kernel = np.ones((3, 3), dtype=bool)
+    filtered = test.grid.expand(
+        binary_closing(binary_opening(padded, structure=kernel), structure=kernel)[2:-2, 2:-2]
+    )
+    rows = []
+    for decision, cost in (("min_error", 1.), ("risk_fn2", 2.),
+                           ("risk_cv", selected["false_negative_cost"]), ("morphology", 1.)):
+        threshold = minimum_risk_threshold(1, cost)
+        prediction = filtered if decision == "morphology" else test.grid.expand(probability >= threshold)
+        folder = name if decision == "min_error" else f"{name}_{decision}"
+        if decision != "min_error":
+            save_images(output / folder, test, prediction, None if decision == "morphology" else probability)
+        scores = metrics(prediction, test.truth)
+        rows.append({
+            "model": folder, "binning_model": name, "decision": decision,
+            "decision_threshold": threshold, "false_positive_cost": 1., "false_negative_cost": cost,
+            "postprocessing": "open_then_close_3x3_blocks" if decision == "morphology" else "none",
+            "validation_iou": selected["mean_iou"] if decision == "risk_cv" else None,
+            "train_blocks": n_train, "image_block_size": test.grid.size,
+            **scores, "mean_loss_fp1_fn2": (scores["fp"] + 2 * scores["fn"]) / test.truth.size,
+        })
+    return rows
+
+
+def write_aligned_comparison(output, rows):
+    """One row per binning method, with the same four decisions in each row."""
+    side, header = 280, 44
+    names = list(dict.fromkeys(r["binning_model"] for r in rows))
+    panel = Image.new("RGB", (side * 5, (side + header) * len(names)), "white")
+    draw = ImageDraw.Draw(panel)
+    for index, name in enumerate(names):
+        top = index * (side + header)
+        items = [("fig4_ground_truth_overlay.png", name, "Fig4 manual mask")]
+        items += [(f"{r['model']}/overlay.png", r["decision"],
+                   f"IoU {r['iou']:.3f} | threshold {r['decision_threshold']:.3f}")
+                  for r in rows if r["binning_model"] == name]
+        for column, (path, title, detail) in enumerate(items):
+            left = column * side
+            draw.text((left + 6, top + 4), title, fill="black")
+            draw.text((left + 6, top + 21), detail, fill="black")
+            with Image.open(output / path) as source:
+                panel.paste(source.resize((side, side), Image.Resampling.LANCZOS), (left, top + header))
+    panel.save(output / "aligned_comparison.png")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "results" / "binning_comparison")
@@ -115,7 +228,8 @@ def main():
         configs = list(dict.fromkeys([
             ("first_image", 8), ("fixed_physical", 8), ("prefix_rebin", 8), selected_config,
         ]))
-        stages, final = [], []
+        selected_risks = risk_validation(train, configs, args.output)
+        stages, final, aligned = [], [], []
         for strategy, bins in configs:
             model = SequentialModel(strategy, bins)
             name = f"{strategy}_{bins}"
@@ -132,16 +246,19 @@ def main():
                 print(f"{name} stage {stage}: IoU={row['iou']:.4f}", flush=True)
             save_images(args.output / name, test, test.grid.expand(probability >= .5), probability)
             final.append(row)
-            if strategy == "first_image":
+            aligned.extend(aligned_runs(args.output, name, test, probability, n_train, selected_risks[name]))
+            if (strategy, bins) == ("first_image", 8):
                 baseline = ROOT / "results/dirichlet_m3/water_probability.npy"
                 if baseline.is_file():
                     assert np.array_equal(probability.reshape(test.grid.shape), np.load(baseline))
         write_csv(args.output / "stages.csv", stages)
         write_csv(args.output / "final_comparison.csv", final)
+        write_csv(args.output / "aligned_comparison.csv", aligned)
         overlay = test.image.copy()
         tint(overlay, test.truth, (0, 200, 255))
         write_png(args.output / "fig4_ground_truth_overlay.png", overlay)
         write_comparison(args.output, "comparison.png", final)
+        write_aligned_comparison(args.output, aligned)
     print(f"Results: {args.output.resolve()}")
 
 

@@ -9,10 +9,13 @@
     "fixed_physical_8",
     "prefix_rebin_8"
   ],
+  "aligned_result_rows": 12,
   "retained_result_rows_unchanged": true,
-  "saved_predictions_match_metrics": true,
-  "prefix_rebin_uses_arrived_data_only": true,
-  "training_image_validation_checked": true,
   "main_experiment_results_and_manual_inputs_unchanged": true,
+  "saved_predictions_match_metrics": true,
+  "shared_posteriors_and_exact_postprocessing_checked": true,
+  "first_image_all_four_variants_exactly_match_main_experiments": true,
+  "training_image_risk_validation_and_main_alignment_checked": true,
+  "prefix_rebin_uses_arrived_data_only": true,
   "all_passed": true
 }

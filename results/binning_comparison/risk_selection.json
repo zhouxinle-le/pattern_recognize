@@ -1,0 +1,61 @@
+{
+  "selection_images": [
+    "Fig1",
+    "Fig2",
+    "Fig3"
+  ],
+  "selection_metric": "Mean held-out-image water IoU; ties favor cost ratio closest to 1",
+  "candidate_false_negative_costs": [
+    0.25,
+    0.5,
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "fixed_comparison_costs": {
+    "false_positive": 1,
+    "false_negative": 2
+  },
+  "selected": {
+    "first_image_8": {
+      "model": "first_image_8",
+      "false_positive_cost": 1.0,
+      "false_negative_cost": 2.0,
+      "decision_threshold": 0.3333333333333333,
+      "Fig1_iou": 0.9773176391119309,
+      "Fig2_iou": 0.9072277814087485,
+      "Fig3_iou": 0.7121391966403738,
+      "mean_iou": 0.8655615390536844,
+      "mean_precision": 0.9081277940866821,
+      "mean_recall": 0.9490236725046746
+    },
+    "fixed_physical_8": {
+      "model": "fixed_physical_8",
+      "false_positive_cost": 1.0,
+      "false_negative_cost": 4.0,
+      "decision_threshold": 0.2,
+      "Fig1_iou": 0.9762771562425506,
+      "Fig2_iou": 0.7737813124813947,
+      "Fig3_iou": 0.7855339297179975,
+      "mean_iou": 0.8451974661473143,
+      "mean_precision": 0.9334186561094908,
+      "mean_recall": 0.9030816274341958
+    },
+    "prefix_rebin_8": {
+      "model": "prefix_rebin_8",
+      "false_positive_cost": 1.0,
+      "false_negative_cost": 3.0,
+      "decision_threshold": 0.25,
+      "Fig1_iou": 0.9777569671045038,
+      "Fig2_iou": 0.8894346815456534,
+      "Fig3_iou": 0.7040981967357837,
+      "mean_iou": 0.857096615128647,
+      "mean_precision": 0.9100105003056237,
+      "mean_recall": 0.9347238137320198
+    }
+  },
+  "scope": "Only final classifiers after all three images; original sequential stages remain at threshold 0.5",
+  "interpretation": "Cost ratios selected for IoU are hyperparameters, not measured application costs",
+  "postprocessing": "Raw threshold-0.5 blocks only; 3x3 opening then closing, edge padding of 2 blocks"
+}
