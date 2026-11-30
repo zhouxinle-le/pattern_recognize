@@ -17,7 +17,9 @@ from threadpoolctl import threadpool_limits
 
 from annotate import ROOT
 from bayes import DirichletNaiveBayes, minimum_risk_threshold, quantile_edges
-from experiments import load_frames, metrics, save_images, tint, write_comparison, write_csv, write_json
+from experiments import (
+    Q2_RESULTS, load_frames, metrics, save_images, tint, write_comparison, write_csv, write_json,
+)
 from features import write_png
 
 
@@ -179,7 +181,8 @@ def aligned_runs(output, name, test, probability, n_train, selected):
         prediction = filtered if decision == "morphology" else test.grid.expand(probability >= threshold)
         folder = name if decision == "min_error" else f"{name}_{decision}"
         if decision != "min_error":
-            save_images(output / folder, test, prediction, None if decision == "morphology" else probability)
+            save_images(output / name / decision, test, prediction,
+                        None if decision == "morphology" else probability)
         scores = metrics(prediction, test.truth)
         rows.append({
             "model": folder, "binning_model": name, "decision": decision,
@@ -201,7 +204,7 @@ def write_aligned_comparison(output, rows):
     for index, name in enumerate(names):
         top = index * (side + header)
         items = [("fig4_ground_truth_overlay.png", name, "Fig4 manual mask")]
-        items += [(f"{r['model']}/overlay.png", r["decision"],
+        items += [(Path(name) / r["decision"] / "overlay.png", r["decision"],
                    f"IoU {r['iou']:.3f} | threshold {r['decision_threshold']:.3f}")
                   for r in rows if r["binning_model"] == name]
         for column, (path, title, detail) in enumerate(items):
@@ -215,7 +218,7 @@ def write_aligned_comparison(output, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "results" / "binning_comparison")
+    parser.add_argument("--output", type=Path, default=ROOT / "results" / Q2_RESULTS / "binning_comparison")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with threadpool_limits(limits=1):
@@ -244,11 +247,12 @@ def main():
                        "train_blocks": n_train, **metrics(test.grid.expand(probability >= .5), test.truth)}
                 stages.append(row)
                 print(f"{name} stage {stage}: IoU={row['iou']:.4f}", flush=True)
-            save_images(args.output / name, test, test.grid.expand(probability >= .5), probability)
+            save_images(args.output / name / "min_error", test,
+                        test.grid.expand(probability >= .5), probability)
             final.append(row)
             aligned.extend(aligned_runs(args.output, name, test, probability, n_train, selected_risks[name]))
             if (strategy, bins) == ("first_image", 8):
-                baseline = ROOT / "results/dirichlet_m3/water_probability.npy"
+                baseline = args.output.parent / "sequential_stages" / "dirichlet_m3" / "water_probability.npy"
                 if baseline.is_file():
                     assert np.array_equal(probability.reshape(test.grid.shape), np.load(baseline))
         write_csv(args.output / "stages.csv", stages)
@@ -257,7 +261,8 @@ def main():
         overlay = test.image.copy()
         tint(overlay, test.truth, (0, 200, 255))
         write_png(args.output / "fig4_ground_truth_overlay.png", overlay)
-        write_comparison(args.output, "comparison.png", final)
+        overlays = {row["model"]: args.output / row["model"] / "min_error" for row in final}
+        write_comparison(args.output, "comparison.png", final, overlays)
         write_aligned_comparison(args.output, aligned)
     print(f"Results: {args.output.resolve()}")
 

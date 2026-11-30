@@ -18,6 +18,10 @@ from bayes import DirichletNaiveBayes, GaussianBayes, minimum_risk_threshold, qu
 from features import BlockGrid, extract_features, read_image, training_labels, write_png
 
 
+Q1_RESULTS = "01_gaussian_bayes"
+Q2_RESULTS = "02_sequential_dirichlet_bayes"
+Q3_RESULTS = "03_svm_linear_rbf"
+
 REGIONS = {
     "bridge_and_shadow": (320, 105, 635, 260),
     "lower_left_mudflat": (25, 380, 490, 940),
@@ -104,7 +108,7 @@ def save_images(folder, test, prediction, probability):
         write_png(folder / "water_probability.png", np.rint(heatmap).astype(np.uint8))
 
 
-def evaluate(output, name, test, predict, fit_seconds, n_train, probabilistic, threshold=None):
+def evaluate(folder, name, test, predict, fit_seconds, n_train, probabilistic, threshold=None):
     start = perf_counter()
     scores = predict()
     elapsed = perf_counter() - start
@@ -113,7 +117,7 @@ def evaluate(output, name, test, predict, fit_seconds, n_train, probabilistic, t
     if threshold is None:
         threshold = 0.5 if probabilistic else 0
     prediction = test.grid.expand(scores >= threshold)
-    save_images(output / name, test, prediction, scores if probabilistic else None)
+    save_images(folder, test, prediction, scores if probabilistic else None)
     row = {
         "model": name, "block_size": test.grid.size, "train_blocks": n_train,
         "fit_seconds": fit_seconds, "inference_seconds": elapsed,
@@ -204,9 +208,10 @@ def tune_bayes_risks(train_frames, output):
     return selected
 
 
-def risk_runs(output, train_frames, test):
+def risk_runs(output, folders, train_frames, test):
     selected = tune_bayes_risks(train_frames, output)
     rows = []
+    overlays = {}
     test_features = test.features
     for family, config in selected.items():
         predict, fit_seconds, n_train = fit_bayes_predictor(family, train_frames)
@@ -219,8 +224,11 @@ def risk_runs(output, train_frames, test):
         )
         for decision, cost in decisions:
             threshold = minimum_risk_threshold(1, cost)
+            name = f"{family}_{decision}"
+            folder = folders[family] / decision
+            overlays[name] = folder
             row, _ = evaluate(
-                output, f"{family}_{decision}", test, lambda: probabilities,
+                folder, name, test, lambda: probabilities,
                 fit_seconds, n_train, True, threshold=threshold,
             )
             # evaluate receives cached probabilities; its duration is not a model
@@ -235,17 +243,19 @@ def risk_runs(output, train_frames, test):
                 "mean_loss_fp1_fn2": (row["fp"] + 2 * row["fn"]) / test.truth.size,
             })
     write_csv(output / "risk_comparison.csv", rows)
-    write_comparison(output, "risk_comparison.png", rows)
+    write_comparison(output, "risk_comparison.png", rows, overlays)
+    for family, folder in folders.items():
+        write_csv(folder / "risk_comparison.csv", [row for row in rows if row["family"] == family])
 
 
-def gaussian_run(output, name, train_frames, test):
+def gaussian_run(folder, name, train_frames, test):
     x, y = training_set(train_frames)
     start = perf_counter()
     scaler = StandardScaler().fit(x)
     model = GaussianBayes().fit(scaler.transform(x), y)
     fit_seconds = perf_counter() - start
     return evaluate(
-        output, name, test, lambda: model.predict_water(scaler.transform(test.features)),
+        folder, name, test, lambda: model.predict_water(scaler.transform(test.features)),
         fit_seconds, len(y), True,
     )
 
@@ -267,7 +277,7 @@ def sequential_runs(output, train_frames, test):
             fit_seconds += init_seconds
         name = f"dirichlet_m{stage}"
         row, prediction = evaluate(
-            output, name, test, lambda: increment.predict_water(test_x),
+            output / name, name, test, lambda: increment.predict_water(test_x),
             fit_seconds, int(increment.class_alpha.sum() - 2), True,
         )
         rows.append({**row, "new_image": frame.name, "new_blocks": len(y)})
@@ -337,7 +347,7 @@ def svm_runs(output, train_frames, test):
         seconds = perf_counter() - start
         name = f"svm_{kernel}"
         row, predictions[name] = evaluate(
-            output, name, test,
+            output / kernel / "raw", name, test,
             lambda: model.decision_function(scaler.transform(test.features)),
             seconds, len(y), False,
         )
@@ -357,15 +367,19 @@ def write_json(path, payload):
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def write_comparison(output, filename, rows):
+def write_comparison(output, filename, rows, overlays=None, truth_overlay=None):
     side = 320
-    items = [("fig4_ground_truth_overlay.png", "Fig4 manual mask")]
-    items.extend((f"{row['model']}/overlay.png", f"{row['model']}  |  IoU {row['iou']:.3f}") for row in rows)
+    if overlays is None:
+        overlays = {row["model"]: output / row["model"] for row in rows}
+    if truth_overlay is None:
+        truth_overlay = output / "fig4_ground_truth_overlay.png"
+    items = [(truth_overlay, "Fig4 manual mask")]
+    items.extend((overlays[row["model"]] / "overlay.png", f"{row['model']}  |  IoU {row['iou']:.3f}") for row in rows)
     panel = Image.new("RGB", (side * len(items), side + 26), "white")
     draw = ImageDraw.Draw(panel)
     for index, (path, label) in enumerate(items):
         offset = side * index
-        with Image.open(output / path) as source:
+        with Image.open(path) as source:
             tile = source.resize((side, side), Image.Resampling.LANCZOS)
         panel.paste(tile, (offset, 26))
         draw.text((offset + 7, 6), label, fill="black")
@@ -383,8 +397,13 @@ def write_regions(output, test, predictions):
 
 
 def run(args):
-    output = args.output
-    output.mkdir(parents=True, exist_ok=True)
+    gaussian_output = args.output / Q1_RESULTS
+    sequential_output = args.output / Q2_RESULTS
+    svm_output = args.output / Q3_RESULTS
+    stages = sequential_output / "sequential_stages"
+    output = svm_output / "cross_question_comparison"
+    for folder in (gaussian_output, stages, output):
+        folder.mkdir(parents=True, exist_ok=True)
     frames = load_frames(args.images, args.masks)
     train_frames, test = frames[:3], frames[3]
     write_csv(output / "data_summary.csv", [
@@ -405,23 +424,40 @@ def run(args):
     write_png(output / "fig4_ground_truth_overlay.png", truth_overlay)
     predictions = {}
     gaussian, predictions["gaussian_lab_texture"] = gaussian_run(
-        output, "gaussian_lab_texture", train_frames, test
+        gaussian_output / "raw", "gaussian_lab_texture", train_frames, test
     )
-    sequential, final, predictions["dirichlet_m3"] = sequential_runs(output, train_frames, test)
-    write_csv(output / "sequential_results.csv", sequential)
-    write_comparison(output, "sequential_comparison.png", sequential)
-    svm, svm_predictions = svm_runs(output, train_frames, test)
+    sequential, final, predictions["dirichlet_m3"] = sequential_runs(stages, train_frames, test)
+    write_csv(stages / "sequential_results.csv", sequential)
+    write_comparison(stages, "sequential_comparison.png", sequential,
+                     truth_overlay=output / "fig4_ground_truth_overlay.png")
+    svm, svm_predictions = svm_runs(svm_output, train_frames, test)
     predictions.update(svm_predictions)
-    write_csv(output / "model_comparison.csv", [gaussian, final, *svm])
-    write_comparison(output, "model_comparison.png", [gaussian, final, *svm])
+    model_rows = [gaussian, final, *svm]
+    overlays = {
+        "gaussian_lab_texture": gaussian_output / "raw",
+        "dirichlet_m3": stages / "dirichlet_m3",
+        "svm_linear": svm_output / "linear" / "raw",
+        "svm_rbf": svm_output / "rbf" / "raw",
+    }
+    write_csv(output / "model_comparison.csv", model_rows)
+    write_comparison(output, "model_comparison.png", model_rows, overlays)
     if test.truth.shape == (1000, 1000):
         write_regions(output, test, predictions)
 
     if args.risk_comparison:
-        risk_runs(output, train_frames, test)
+        risk_runs(output, {
+            "gaussian": gaussian_output / "minimum_risk",
+            "dirichlet_m3": sequential_output / "minimum_risk",
+        }, train_frames, test)
 
     if args.morphology:
         rows = []
+        processed_outputs = {
+            "gaussian_lab_texture": gaussian_output / "morphology",
+            "dirichlet_m3": sequential_output / "morphology",
+            "svm_linear": svm_output / "linear" / "morphology",
+            "svm_rbf": svm_output / "rbf" / "morphology",
+        }
         kernel = np.ones((3, 3), dtype=bool)
         for name, prediction in predictions.items():
             blocks = prediction[::test.grid.size, ::test.grid.size]
@@ -429,10 +465,16 @@ def run(args):
             padded = np.pad(blocks, 2, mode="edge")
             closed = binary_closing(binary_opening(padded, structure=kernel), structure=kernel)
             filtered = test.grid.expand(closed[2:-2, 2:-2])
-            save_images(output / f"{name}_morphology", test, filtered, None)
+            save_images(processed_outputs[name], test, filtered, None)
             rows.extend({"model": name, "morphology": method, **metrics(mask, test.truth)}
                         for method, mask in (("raw", prediction), ("open_then_close_3x3_blocks", filtered)))
         write_csv(output / "morphology_comparison.csv", rows)
+        for folder, names in (
+            (gaussian_output, ("gaussian_lab_texture",)),
+            (sequential_output, ("dirichlet_m3",)),
+            (svm_output, ("svm_linear", "svm_rbf")),
+        ):
+            write_csv(folder / "morphology_comparison.csv", [row for row in rows if row["model"] in names])
 
 
 def main():
